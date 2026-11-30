@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="筋トレ記録">
+<meta name="theme-color" content="#ffffff">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>筋トレ記録</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; margin: 0; background: #ffffff; color: #1a1a1a;
+         padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); -webkit-tap-highlight-color: transparent; }
+  .page { padding: 16px; max-width: 720px; margin: 0 auto; padding-bottom: 40px; }
+  nav { border-bottom: 1px solid #e5e5e5; display: flex; position: sticky; top: 0; background: #fff; z-index: 10; }
+  nav button { flex: 1; padding: 12px 0; background: none; border: none; border-bottom: 2px solid transparent; font-size: 15px; color: #6b6b6b; cursor: pointer; }
+  nav button.active { color: #1D9E75; border-bottom-color: #1D9E75; font-weight: 500; }
+  h2 { font-size: 19px; font-weight: 500; margin: 14px 0; }
+  .card { background: #f7f7f5; border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .label { font-size: 12px; color: #6b6b6b; margin-bottom: 4px; }
+  input, select, textarea { width: 100%; font-size: 16px; padding: 9px 10px; border-radius: 8px; border: 1px solid #ddd; background: #fff; color: #1a1a1a; }
+  textarea { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .btn { font-size: 14px; padding: 9px 14px; border-radius: 8px; cursor: pointer; border: 1px solid #ccc; background: #fff; color: #1a1a1a; }
+  .btn-primary { font-size: 14px; padding: 9px 14px; border-radius: 8px; cursor: pointer; border: none; background: #1D9E75; color: #fff; }
+  .chip { font-size: 12px; padding: 6px 12px; border-radius: 16px; cursor: pointer; border: 1px solid #ddd; background: #fff; color: #6b6b6b; display: inline-block; margin: 0 6px 6px 0; }
+  .chip.active { border: none; color: #fff; }
+  .row { display: flex; gap: 8px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .grid3a { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 8px; align-items: end; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .entry { border-radius: 12px; padding: 12px 16px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .entry .info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .badge { font-size: 11px; border-radius: 4px; padding: 1px 6px; }
+  .month-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .small { font-size: 13px; color: #6b6b6b; }
+  .msg { font-size: 13px; margin-top: 8px; }
+  svg text { font-family: -apple-system, sans-serif; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+// データはこの端末のブラウザ内(localStorage)に保存。キー名は旧版と同じ。
+const STORAGE_KEYS = { workouts: "ft_workouts_web", cardio: "ft_cardio_web", lastBackup: "ft_last_backup" };
+
+// 日付は端末の現地時刻で扱う(旧版はUTCだったため、朝9時前の記録が前日扱いになっていた)
+const ymd = (dt) => dt.getFullYear() + "-" + String(dt.getMonth()+1).padStart(2,"0") + "-" + String(dt.getDate()).padStart(2,"0");
+const today = () => ymd(new Date());
+const fmt = (d) => { const p = d.split("-"); return Number(p[1]) + "/" + Number(p[2]); };
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const BODY_PARTS = ["胸","背中","肩","腕","足","腹筋","その他"];
+const PART_COLORS = { "胸":"#378ADD","背中":"#1D9E75","肩":"#EF9F27","腕":"#D85A30","足":"#D4537E","腹筋":"#7F77DD","その他":"#888780" };
+const PART_PRESETS = {
+  "胸": ["ベンチプレス","インクラインプレス","ダンベルフライ","ディップス"],
+  "背中": ["デッドリフト","懸垂","ラットプルダウン","バーベルロウ"],
+  "肩": ["ショルダープレス","サイドレイズ","フロントレイズ"],
+  "腕": ["バーベルカール","ダンベルカール","トライセプスプレスダウン"],
+  "足": ["スクワット","レッグプレス","レッグカール","カーフレイズ"],
+  "腹筋": ["クランチ","レッグレイズ","プランク"],
+  "その他": [],
+};
+const CARDIO_PRESETS = ["ランニング","ウォーキング","サイクリング","水泳","エアロバイク","縄跳び"];
+const CARDIO_COLOR = "#0F6E56";
+const EX_COLORS = ["#378ADD","#1D9E75","#EF9F27","#D85A30","#D4537E","#7F77DD"];
+
+let workouts = {};
+let cardio = {};
+let loaded = false;
+
+let ui = {
+  tab: 0,
+  selDate: today(),
+  logType: "strength",
+  selPart: "胸",
+  exercise: PART_PRESETS["胸"][0],
+  cName: CARDIO_PRESETS[0],
+  viewMonth: today().slice(0,7),
+  editing: null, // {kind:'s'|'c', id}
+  charts: {},
+  dataMsg: "",
+};
+
+// ─── STORAGE ───────────────────────────────────────────────────────────────
+function readKey(k) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch(e) { return null; } }
+function writeKey(k, v) {
+  try { localStorage.setItem(k, JSON.stringify(v)); }
+  catch(e) { alert("保存に失敗しました。ストレージの空き容量を確認してください。"); }
+}
+function loadAll() {
+  workouts = readKey(STORAGE_KEYS.workouts) || {};
+  cardio = readKey(STORAGE_KEYS.cardio) || {};
+  // iOSなどでデータが自動削除されにくくする
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e) {}
+  loaded = true;
+  render();
+}
+function saveWorkouts() { writeKey(STORAGE_KEYS.workouts, workouts); }
+function saveCardio() { writeKey(STORAGE_KEYS.cardio, cardio); }
+
+// ─── 記録の集計 ─────────────────────────────────────────────────────────────
+// 2つのセットのうち良い方(重量が重い方、同重量なら回数が多い方)
+function better(a, b) {
+  if (!a) return b; if (!b) return a;
+  if (b.weight > a.weight) return b;
+  if (b.weight === a.weight && b.reps > a.reps) return b;
+  return a;
+}
+// その日のその種目の最高セット
+function bestOfDay(d, ex) {
+  return (workouts[d]||[]).filter(s => s.exercise === ex).reduce((acc, s) => better(acc, s), null);
+}
+// 前回(beforeDateより前で直近の日)の最高セット
+function prevBest(ex, beforeDate) {
+  const dates = Object.keys(workouts).filter(d => d < beforeDate).sort().reverse();
+  for (const d of dates) { const b = bestOfDay(d, ex); if (b) return Object.assign({}, b, {date:d}); }
+  return null;
+}
+// beforeDateより前の全期間での自己ベスト
+function allTimeBest(ex, beforeDate) {
+  let best = null;
+  Object.keys(workouts).filter(d => d < beforeDate).sort().forEach(d => {
+    const b = bestOfDay(d, ex);
+    if (b && better(best, b) === b && b !== best) best = Object.assign({}, b, {date:d});
+  });
+  return best;
+}
+function prevCardio(name, beforeDate) {
+  const dates = Object.keys(cardio).filter(d => d < beforeDate).sort().reverse();
+  for (const d of dates) {
+    const list = (cardio[d]||[]).filter(c => c.name === name);
+    if (list.length) return { date: d, minutes: sum(list,"minutes"), distance: sum(list,"distance") || null, cal: sum(list,"cal") };
+  }
+  return null;
+}
+const sum = (list, k) => Math.round(list.reduce((s,x) => s + (Number(x[k])||0), 0) * 100) / 100;
+
+function render() {
+  const root = document.getElementById("root");
+  if (!loaded) { root.innerHTML = '<div style="padding:3rem;text-align:center;color:#6b6b6b;">読み込み中...</div>'; return; }
+  root.innerHTML = renderNav() + (ui.tab === 0 ? renderWorkoutTab() : ui.tab === 1 ? renderStatsTab() : renderDataTab());
+}
+
+function renderNav() {
+  return '<nav>'
+    + ['筋トレ','統計','データ'].map((t,i) => '<button class="' + (ui.tab===i?'active':'') + '" data-act="tab" data-val="'+i+'">'+t+'</button>').join('')
+    + '</nav>';
+}
+
+// ─── WORKOUT TAB ───────────────────────────────────────────────────────────
+function renderWorkoutTab() {
+  const dayW = workouts[ui.selDate] || [];
+  const dayC = cardio[ui.selDate] || [];
+  const presets = PART_PRESETS[ui.selPart] || [];
+  const custom = [...new Set(Object.values(workouts).flat().filter(s => s.part===ui.selPart).map(s=>s.exercise))].filter(e => !presets.includes(e));
+  const exOptions = [...presets, ...custom];
+
+  let html = '<div class="page"><h2>筋トレ記録</h2>';
+  html += '<input type="date" id="dateInput" value="'+ui.selDate+'" style="width:180px;margin-bottom:14px;">';
+
+  html += '<div class="card">';
+  html += '<div class="row" style="margin-bottom:16px;">';
+  html += '<button class="btn" data-act="logtype" data-val="strength" style="flex:1;'+(ui.logType==="strength"?'background:#D85A30;color:#fff;border:none;':'')+'">筋力</button>';
+  html += '<button class="btn" data-act="logtype" data-val="cardio" style="flex:1;'+(ui.logType==="cardio"?'background:'+CARDIO_COLOR+';color:#fff;border:none;':'')+'">有酸素</button>';
+  html += '</div>';
+
+  if (ui.logType === "strength") {
+    html += '<div class="label">部位</div><div style="margin-bottom:12px;">';
+    BODY_PARTS.forEach(p => { html += '<span class="chip '+(ui.selPart===p?'active':'')+'" data-act="selpart" data-val="'+p+'" style="'+(ui.selPart===p?'background:'+PART_COLORS[p]+';':'')+'">'+p+'</span>'; });
+    html += '</div>';
+    html += '<div class="label">種目</div><div style="margin-bottom:10px;">';
+    exOptions.forEach(ex => { html += '<span class="chip '+(ui.exercise===ex?'active':'')+'" data-act="setex" data-val="'+esc(ex)+'" style="'+(ui.exercise===ex?'background:#1D9E75;':'')+'">'+esc(ex)+'</span>'; });
+    html += '</div>';
+    html += '<input type="text" id="exerciseInput" placeholder="種目名を直接入力" value="'+esc(ui.exercise)+'" style="margin-bottom:10px;">';
+    html += '<div id="refBox">' + renderStrengthRef() + '</div>';
+    html += '<div class="grid3a">';
+    html += '<div><div class="label">重量(kg)</div><input type="number" id="weightInput" inputmode="decimal"></div>';
+    html += '<div><div class="label">回数(rep)</div><input type="number" id="repsInput" inputmode="numeric"></div>';
+    html += '<div><div class="label">セット数</div><input type="number" id="setsInput" inputmode="numeric" value="3"></div>';
+    html += '<button class="btn-primary" data-act="addset">追加</button>';
+    html += '</div>';
+  } else {
+    html += '<div class="label">種目</div><div style="margin-bottom:10px;">';
+    CARDIO_PRESETS.forEach(c => { html += '<span class="chip '+(ui.cName===c?'active':'')+'" data-act="setcname" data-val="'+esc(c)+'" style="'+(ui.cName===c?'background:'+CARDIO_COLOR+';':'')+'">'+esc(c)+'</span>'; });
+    html += '</div>';
+    html += '<input type="text" id="cnameInput" placeholder="種目名を直接入力" value="'+esc(ui.cName)+'" style="margin-bottom:10px;">';
+    html += '<div id="refBox">' + renderCardioRef() + '</div>';
+    html += '<div class="grid3a">';
+    html += '<div><div class="label">時間(分)</div><input type="number" id="cMinInput" inputmode="numeric"></div>';
+    html += '<div><div class="label">距離(km)</div><input type="number" id="cDistInput" inputmode="decimal" placeholder="任意"></div>';
+    html += '<div><div class="label">消費(kcal)</div><input type="number" id="cCalInput" inputmode="numeric" placeholder="任意"></div>';
+    html += '<button class="btn-primary" data-act="addcardio" style="background:'+CARDIO_COLOR+';">追加</button>';
+    html += '</div>';
+  }
+  html += '</div>'; // card
+
+  html += '<div style="font-size:14px;font-weight:500;margin:6px 0 12px;color:#6b6b6b;">'+fmt(ui.selDate)+' の記録</div>';
+  if (dayW.length===0 && dayC.length===0) {
+    html += '<div class="card small" style="text-align:center;padding:2rem;">記録はまだありません</div>';
+  }
+  BODY_PARTS.forEach(p => {
+    const list = dayW.filter(s => (s.part||"その他")===p);
+    if (!list.length) return;
+    html += '<div style="margin-bottom:16px;"><div style="font-size:15px;font-weight:500;margin-bottom:8px;color:'+PART_COLORS[p]+';">● '+p+'</div>';
+    list.forEach(s => { html += renderStrengthEntry(s, p); });
+    html += '</div>';
+  });
+  if (dayC.length) {
+    html += '<div style="margin-bottom:16px;"><div style="font-size:15px;font-weight:500;margin-bottom:8px;color:'+CARDIO_COLOR+';">● 有酸素運動</div>';
+    dayC.forEach(c => { html += renderCardioEntry(c); });
+    html += '</div>';
+  }
+
+  // monthly history
+  const monthDays = [...new Set([...Object.keys(workouts).filter(d=>(workouts[d]||[]).length), ...Object.keys(cardio).filter(d=>(cardio[d]||[]).length)])].filter(d=>d.startsWith(ui.viewMonth)).sort().reverse();
+  html += '<div style="margin-top:14px;"><div class="row" style="align-items:center;margin-bottom:12px;">';
+  html += '<span style="font-size:15px;font-weight:500;white-space:nowrap;">月別履歴</span>';
+  html += '<input type="month" id="monthInput" value="'+ui.viewMonth+'" style="width:auto;">';
+  html += '</div>';
+  if (!monthDays.length) {
+    html += '<div class="small">この月の記録はありません</div>';
+  } else {
+    html += '<div class="month-grid">';
+    monthDays.forEach(d => {
+      const parts = [...new Set((workouts[d]||[]).map(s=>s.part||"その他"))];
+      const hasC = (cardio[d]||[]).length>0;
+      html += '<div class="card" style="margin-bottom:0;cursor:pointer;" data-act="gotodate" data-val="'+d+'">';
+      html += '<div style="font-size:14px;font-weight:500;margin-bottom:6px;">'+fmt(d)+'</div><div>';
+      parts.forEach(p => { const pc = PART_COLORS[p]||"#888780"; html += '<span style="font-size:11px;background:'+pc+'33;color:'+pc+';border-radius:8px;padding:2px 8px;margin-right:4px;">'+esc(p)+'</span>'; });
+      if (hasC) html += '<span style="font-size:11px;background:'+CARDIO_COLOR+'33;color:'+CARDIO_COLOR+';border-radius:8px;padding:2px 8px;">有酸素</span>';
+      html += '</div></div>';
+    });
+    html += '</div>';
+  }
+  html += '</div></div>'; // page
+  return html;
+}
+
+function setText(s) { return s.weight+'kg × '+s.reps+'rep' + (s.sets ? ' × '+s.sets+'set' : ''); }
+
+function renderStrengthRef() {
+  if (!ui.exercise) return '';
+  const color = PART_COLORS[ui.selPart];
+  const prev = prevBest(ui.exercise, ui.selDate);
+  const best = allTimeBest(ui.exercise, ui.selDate);
+  if (prev) {
+    let h = '<div style="background:'+color+'15;border:1px solid '+color+'44;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:13px;line-height:1.7;">'
+      + '<span style="color:#6b6b6b;">前回の最高（'+fmt(prev.date)+'）:</span> <b>'+setText(prev)+'</b>';
+    if (best) h += '<br><span style="color:#6b6b6b;">自己ベスト（'+fmt(best.date)+'）:</span> <b>'+setText(best)+'</b>';
+    return h + '</div>';
+  }
+  return '<div style="background:#fafafa;border:1px solid #ddd;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:13px;color:#6b6b6b;">この種目の記録はまだありません</div>';
+}
+function renderCardioRef() {
+  if (!ui.cName) return '';
+  const ref = prevCardio(ui.cName, ui.selDate);
+  if (ref) {
+    return '<div style="background:'+CARDIO_COLOR+'15;border:1px solid '+CARDIO_COLOR+'44;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:13px;">'
+      + '<span style="color:#6b6b6b;">前回（'+fmt(ref.date)+'）:</span> <b>'+ref.minutes+'分'+(ref.distance?(' / '+ref.distance+'km'):'')+(ref.cal?(' / '+ref.cal+'kcal'):'')+'</b></div>';
+  }
+  return '<div style="background:#fafafa;border:1px solid #ddd;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:13px;color:#6b6b6b;">この種目の記録はまだありません</div>';
+}
+
+function renderStrengthEntry(s, part) {
+  const color = PART_COLORS[part];
+  const pb = allTimeBest(s.exercise, ui.selDate);
+  const isPR = !pb || s.weight > pb.weight || (s.weight===pb.weight && s.reps>pb.reps);
+  const isEditing = ui.editing && ui.editing.kind==='s' && ui.editing.id===s.id;
+  if (isEditing) {
+    return '<div class="entry" style="border-left:3px solid '+color+';background:#f7f7f5;display:block;">'
+      + '<div class="grid2" style="margin-bottom:10px;">'
+      + '<label><div class="label">種目</div><input type="text" id="edit-exercise" value="'+esc(s.exercise)+'"></label>'
+      + '<label><div class="label">重量(kg)</div><input type="number" inputmode="decimal" id="edit-weight" value="'+s.weight+'"></label>'
+      + '<label><div class="label">回数(rep)</div><input type="number" inputmode="numeric" id="edit-reps" value="'+s.reps+'"></label>'
+      + '<label><div class="label">セット数</div><input type="number" inputmode="numeric" id="edit-sets" value="'+s.sets+'"></label>'
+      + '</div><div class="row"><button class="btn-primary" data-act="savestrength" data-val="'+s.id+'">保存</button><button class="btn" data-act="canceledit">キャンセル</button></div></div>';
+  }
+  return '<div class="entry" style="border-left:3px solid '+color+';background:'+(isPR?'#E1F5EE':'#f7f7f5')+';">'
+    + '<div class="info"><span style="font-size:14px;font-weight:500;">'+esc(s.exercise)+'</span>'
+    + (isPR ? '<span class="badge" style="background:'+(pb?'#5DCAA5':'#FAC775')+';color:'+(pb?'#085041':'#633806')+';">'+(pb?'PR!':'初回')+'</span>' : '')
+    + '<span class="small">'+setText(s)+'</span></div>'
+    + '<div class="row"><button class="btn" style="padding:5px 12px;font-size:12px;color:#378ADD;" data-act="editstrength" data-val="'+s.id+'">編集</button>'
+    + '<button class="btn" style="padding:5px 12px;font-size:12px;color:#E24B4A;" data-act="delstrength" data-val="'+s.id+'">削除</button></div></div>';
+}
+
+function renderCardioEntry(c) {
+  const isEditing = ui.editing && ui.editing.kind==='c' && ui.editing.id===c.id;
+  if (isEditing) {
+    return '<div class="entry" style="border-left:3px solid '+CARDIO_COLOR+';background:#f7f7f5;display:block;">'
+      + '<div class="grid2" style="margin-bottom:10px;">'
+      + '<label><div class="label">種目</div><input type="text" id="edit-cname" value="'+esc(c.name)+'"></label>'
+      + '<label><div class="label">時間(分)</div><input type="number" inputmode="numeric" id="edit-cmin" value="'+c.minutes+'"></label>'
+      + '<label><div class="label">距離(km)</div><input type="number" inputmode="decimal" id="edit-cdist" value="'+(c.distance||'')+'"></label>'
+      + '<label><div class="label">消費(kcal)</div><input type="number" inputmode="numeric" id="edit-ccal" value="'+(c.cal||0)+'"></label>'
+      + '</div><div class="row"><button class="btn-primary" style="background:'+CARDIO_COLOR+';" data-act="savecardio" data-val="'+c.id+'">保存</button><button class="btn" data-act="canceledit">キャンセル</button></div></div>';
+  }
+  return '<div class="entry" style="border-left:3px solid '+CARDIO_COLOR+';background:#f7f7f5;">'
+    + '<div class="info"><span style="font-size:14px;font-weight:500;">'+esc(c.name)+'</span>'
+    + '<span class="small">'+c.minutes+'分'+(c.distance?(' / '+c.distance+'km'):'')+(c.cal?(' / '+c.cal+'kcal'):'')+'</span></div>'
+    + '<div class="row"><button class="btn" style="padding:5px 12px;font-size:12px;color:#378ADD;" data-act="editcardio" data-val="'+c.id+'">編集</button>'
+    + '<button class="btn" style="padding:5px 12px;font-size:12px;color:#E24B4A;" data-act="delcardio" data-val="'+c.id+'">削除</button></div></div>';
+}
+
+// ─── STATS TAB ─────────────────────────────────────────────────────────────
+function renderStatsTab() {
+  const last7 = Array.from({length:7}, (_,i) => { const d=new Date(); d.setDate(d.getDate()-(6-i)); return ymd(d); });
+  const totalWorkoutDays = Object.keys(workouts).filter(d => (workouts[d]||[]).length).length;
+  const totalCardioMin = Object.values(cardio).flat().reduce((s,c)=>s+(c.minutes||0),0);
+  const totalSets = Object.values(workouts).flat().reduce((s,w)=>s+(w.sets||0),0);
+  const cardioData = last7.map(d => ({ d, min: (cardio[d]||[]).reduce((s,c)=>s+(c.minutes||0),0) }));
+  const maxMin = Math.max(...cardioData.map(d=>d.min), 1);
+
+  let html = '<div class="page"><h2>統計</h2>';
+  html += '<div class="grid3" style="margin-bottom:18px;">';
+  [["総トレ日数", totalWorkoutDays+" 日", "#D85A30"], ["総セット数", totalSets+" セット", "#378ADD"], ["有酸素合計", totalCardioMin+" 分", CARDIO_COLOR]].forEach(([l,v,c]) => {
+    html += '<div class="card" style="margin-bottom:0;"><div style="font-size:20px;font-weight:500;color:'+c+';">'+v+'</div><div class="small">'+l+'</div></div>';
+  });
+  html += '</div>';
+
+  html += '<div class="card"><div style="font-size:16px;font-weight:500;margin-bottom:10px;">直近7日 有酸素運動時間</div>';
+  if (totalCardioMin===0) {
+    html += '<div class="small" style="text-align:center;padding:1rem;">記録がまだありません</div>';
+  } else {
+    html += '<svg viewBox="0 0 1000 215" style="width:100%;">';
+    cardioData.forEach((d,i) => {
+      const x = (i/6)*940+40;
+      const h = Math.max(d.min>0?3:0, Math.round((d.min/maxMin)*140));
+      html += '<rect x="'+(x-34)+'" y="'+(160-h)+'" width="68" height="'+h+'" rx="4" fill="'+(d.d===today()?CARDIO_COLOR:"#5DCAA5")+'"></rect>';
+      if (d.min>0) html += '<text x="'+x+'" y="'+(160-h-8)+'" text-anchor="middle" font-size="30" font-weight="500" fill="#1a1a1a">'+d.min+'分</text>';
+      html += '<text x="'+x+'" y="200" text-anchor="middle" font-size="28" fill="#6b6b6b">'+fmt(d.d)+'</text>';
+    });
+    html += '</svg>';
+  }
+  html += '</div>';
+
+  // 部位別:各日の「最高重量」をプロット
+  const partSeries = BODY_PARTS.map(part => {
+    const exs = [...new Set(Object.values(workouts).flat().filter(s=>(s.part||"その他")===part).map(s=>s.exercise))];
+    const series = exs.map((ex,i) => ({
+      name: ex, color: EX_COLORS[i%EX_COLORS.length],
+      points: Object.entries(workouts)
+        .map(([d,sets]) => { const m = sets.filter(s=>s.exercise===ex && (s.part||"その他")===part); return m.length ? {d, value: Math.max(...m.map(s=>s.weight))} : null; })
+        .filter(Boolean).sort((a,b)=>a.d.localeCompare(b.d)),
+    }));
+    return { part, color: PART_COLORS[part], series };
+  }).filter(p => p.series.length>0);
+
+  html += '<div style="font-size:16px;font-weight:500;margin:18px 0 10px;">部位別 最高重量の推移</div>';
+  if (!partSeries.length) {
+    html += '<div class="card small" style="text-align:center;">記録がまだありません</div>';
+  } else {
+    partSeries.forEach(({part,color,series}) => { html += renderTrendChart('part-'+part, part, color, series, 'kg'); });
+  }
+
+  // 有酸素種目別:各日の合計時間
+  const cardioNames = [...new Set(Object.values(cardio).flat().map(c=>c.name))];
+  const cardioSeries = cardioNames.map((n,i) => ({
+    name: n, color: EX_COLORS[i%EX_COLORS.length],
+    points: Object.entries(cardio)
+      .map(([d,list]) => { const m = list.filter(c=>c.name===n); return m.length ? {d, value: sum(m,"minutes")} : null; })
+      .filter(Boolean).sort((a,b)=>a.d.localeCompare(b.d)),
+  }));
+  html += '<div style="font-size:16px;font-weight:500;margin:18px 0 10px;">有酸素運動 種目別推移</div>';
+  if (!cardioSeries.length) {
+    html += '<div class="card small" style="text-align:center;">記録がまだありません</div>';
+  } else {
+    html += renderTrendChart('cardio-all', '有酸素運動', CARDIO_COLOR, cardioSeries, '分');
+  }
+
+  html += '</div>';
+  return html;
+}
+
+function renderTrendChart(chartId, title, titleColor, series, unit) {
+  if (!ui.charts[chartId]) ui.charts[chartId] = { checked: series.map(s=>s.name), selected: null, known: series.map(s=>s.name) };
+  const chartState = ui.charts[chartId];
+  const newNames = series.map(s=>s.name).filter(n => !chartState.known.includes(n));
+  if (newNames.length) { chartState.checked.push(...newNames); chartState.known.push(...newNames); }
+
+  const active = series.filter(s => chartState.checked.includes(s.name));
+  const allPts = active.flatMap(s=>s.points);
+  const dates = [...new Set(allPts.map(p=>p.d))].sort();
+  const maxV = allPts.length ? Math.max(...allPts.map(p=>p.value)) : 10;
+  const minV = allPts.length ? Math.min(...allPts.map(p=>p.value)) : 0;
+  const range = maxV-minV || 10;
+  const W=500,H=220,PADL=44,PADR=14,PADT=16,PADB=36;
+  const pw=W-PADL-PADR, ph=H-PADT-PADB;
+  const xOf = d => dates.length<=1 ? PADL+pw/2 : PADL+(dates.indexOf(d)/(dates.length-1))*pw;
+  const yOf = v => PADT+ph-((v-minV)/range)*ph;
+  const lines = active.map(s => Object.assign({}, s, { pts: s.points.map(p=>({x:xOf(p.d),y:yOf(p.value),d:p.d,value:p.value})) }));
+  const selData = chartState.selected ? lines.find(l=>l.name===chartState.selected) : null;
+
+  let html = '<div class="card" style="margin-bottom:14px;">';
+  html += '<div style="font-size:15px;font-weight:500;margin-bottom:8px;color:'+titleColor+';">● '+esc(title)+'</div>';
+  html += '<div style="margin-bottom:10px;">';
+  series.forEach(s => {
+    const on = chartState.checked.includes(s.name);
+    html += '<span class="chip '+(on?'active':'')+'" data-act="togglechip" data-chart="'+chartId+'" data-val="'+esc(s.name)+'" style="'+(on?('background:'+s.color+'22;color:'+s.color+';border:1.5px solid '+s.color+';'):'')+'">'+esc(s.name)+'</span>';
+  });
+  html += '</div>';
+
+  if (!active.length) {
+    html += '<div class="small" style="text-align:center;padding:1rem;">種目を選択してください</div>';
+  } else {
+    html += '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;">';
+    [0,0.5,1].forEach(t => {
+      const v = Math.round((minV+t*range)*10)/10; const y = yOf(v);
+      html += '<line x1="'+PADL+'" y1="'+y+'" x2="'+(W-PADR)+'" y2="'+y+'" stroke="#e5e5e5" stroke-width="0.5"></line>';
+      html += '<text x="'+(PADL-5)+'" y="'+(y+5)+'" text-anchor="end" font-size="15" fill="#6b6b6b">'+v+'</text>';
+    });
+    dates.forEach((d,i) => { if (i===0||i===dates.length-1||(dates.length>4 && i%Math.ceil(dates.length/4)===0)) html += '<text x="'+xOf(d)+'" y="'+(H-10)+'" text-anchor="middle" font-size="15" fill="#6b6b6b">'+fmt(d)+'</text>'; });
+    lines.forEach(l => { for (let i=1;i<l.pts.length;i++){ const op = chartState.selected && chartState.selected!==l.name ? 0.2 : 0.8; const sw = chartState.selected===l.name?3:2; html += '<line x1="'+l.pts[i-1].x+'" y1="'+l.pts[i-1].y+'" x2="'+l.pts[i].x+'" y2="'+l.pts[i].y+'" stroke="'+l.color+'" stroke-width="'+sw+'" opacity="'+op+'"></line>'; } });
+    lines.forEach(l => { l.pts.forEach(p => { const op = chartState.selected && chartState.selected!==l.name ? 0.2 : 1; const r = chartState.selected===l.name?6:4; html += '<circle cx="'+p.x+'" cy="'+p.y+'" r="'+r+'" fill="'+l.color+'" opacity="'+op+'" style="cursor:pointer;" data-act="selectseries" data-chart="'+chartId+'" data-val="'+esc(l.name)+'"></circle>'; }); });
+    html += '</svg>';
+
+    html += '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">';
+    lines.filter(l=>l.pts.length).forEach(l => {
+      const isSel = chartState.selected===l.name;
+      const top = Math.max(...l.pts.map(p=>p.value));
+      html += '<span class="btn" style="padding:5px 10px;font-size:12px;border:1px solid '+(isSel?l.color:'#ddd')+';background:'+(isSel?(l.color+'18'):'#fff')+';cursor:pointer;" data-act="selectseries" data-chart="'+chartId+'" data-val="'+esc(l.name)+'">'
+        + '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+l.color+';margin-right:4px;"></span>'+esc(l.name)+' <b style="color:'+l.color+';">'+l.pts[l.pts.length-1].value+unit+'</b>'
+        + (unit==='kg' ? ' <span style="color:#6b6b6b;">(最高 '+top+unit+')</span>' : '') + '</span>';
+    });
+    html += '</div>';
+
+    if (selData) {
+      html += '<div style="margin-top:10px;border-top:1px solid #e5e5e5;padding-top:8px;">';
+      html += '<div style="font-size:13px;font-weight:500;color:'+selData.color+';margin-bottom:6px;">'+esc(selData.name)+' の履歴</div>';
+      html += '<div class="grid2" style="gap:3px 14px;">';
+      [...selData.pts].reverse().forEach(p => { html += '<div style="display:flex;justify-content:space-between;font-size:13px;"><span class="small">'+fmt(p.d)+'</span><b>'+p.value+unit+'</b></div>'; });
+      html += '</div></div>';
+    }
+  }
+  html += '</div>';
+  return html;
+}
+
+// ─── DATA TAB(バックアップ・引っ越し)───────────────────────────────────────
+function countEntries() {
+  return { w: Object.values(workouts).flat().length, c: Object.values(cardio).flat().length };
+}
+function renderDataTab() {
+  const n = countEntries();
+  const last = readKey(STORAGE_KEYS.lastBackup);
+  let html = '<div class="page"><h2>データ</h2>';
+  html += '<div class="card small">この端末に保存中: 筋トレ '+n.w+'件 / 有酸素 '+n.c+'件<br>最終バックアップ: '+(last ? esc(last) : 'まだありません')
+    + '<br><span style="font-size:12px;">データはこの端末のこのアプリ内だけに保存されます。機種変更や削除に備えて、ときどきバックアップしてください。</span></div>';
+
+  html += '<div class="card"><div style="font-size:15px;font-weight:500;margin-bottom:10px;">バックアップ(書き出し)</div>';
+  html += '<div class="row" style="flex-wrap:wrap;"><button class="btn-primary" data-act="exportfile">ファイルに保存</button><button class="btn" data-act="exportcopy">テキストでコピー</button></div></div>';
+
+  html += '<div class="card"><div style="font-size:15px;font-weight:500;margin-bottom:6px;">読み込み(旧アプリからの引っ越し・復元)</div>';
+  html += '<div class="small" style="margin-bottom:10px;">バックアップファイルを選ぶか、書き出したテキストを貼り付けてください。今あるデータに追加されます(同じ記録は重複しません)。</div>';
+  html += '<input type="file" id="importFile" accept=".json,application/json,text/plain" style="margin-bottom:10px;">';
+  html += '<textarea id="importText" rows="6" placeholder=\'{"workouts":{...},"cardio":{...}}\' style="margin-bottom:10px;"></textarea>';
+  html += '<button class="btn-primary" data-act="importtext">貼り付けた内容を読み込む</button>';
+  if (ui.dataMsg) html += '<div class="msg">'+ui.dataMsg+'</div>';
+  html += '</div></div>';
+  return html;
+}
+
+function exportJson() {
+  return JSON.stringify({ app: "kintore", exportedAt: new Date().toISOString(), workouts, cardio });
+}
+function markBackup() { writeKey(STORAGE_KEYS.lastBackup, today() + " " + new Date().toTimeString().slice(0,5)); }
+
+// 旧アプリの形式({workouts, cardio})、または {ft_workouts_web: "...", ft_cardio_web: "..."} 形式を受け付ける
+function parseImport(text) {
+  let obj = JSON.parse(text.trim());
+  let w = obj.workouts ?? obj[STORAGE_KEYS.workouts];
+  let c = obj.cardio ?? obj[STORAGE_KEYS.cardio];
+  if (typeof w === "string") w = JSON.parse(w);
+  if (typeof c === "string") c = JSON.parse(c);
+  if ((w && typeof w !== "object") || (c && typeof c !== "object") || (!w && !c)) throw new Error("形式が違います");
+  return { w: w || {}, c: c || {} };
+}
+function mergeInto(target, src) {
+  let added = 0;
+  Object.entries(src).forEach(([d, list]) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !Array.isArray(list)) return;
+    const cur = target[d] || [];
+    const ids = new Set(cur.map(x => x.id));
+    list.forEach(x => { if (x && !ids.has(x.id)) { cur.push(x); ids.add(x.id); added++; } });
+    if (cur.length) target[d] = cur;
+  });
+  return added;
+}
+function doImport(text) {
+  try {
+    const { w, c } = parseImport(text);
+    const aw = mergeInto(workouts, w), ac = mergeInto(cardio, c);
+    saveWorkouts(); saveCardio();
+    ui.dataMsg = '<span style="color:#1D9E75;">読み込みました: 筋トレ '+aw+'件 / 有酸素 '+ac+'件を追加</span>';
+  } catch(e) {
+    ui.dataMsg = '<span style="color:#E24B4A;">読み込めませんでした。テキストが途中で切れていないか確認してください。</span>';
+  }
+  render();
+}
+
+// ─── EVENT HANDLING(起動時に1回だけ登録)─────────────────────────────────
+function attachHandlers() {
+  const root = document.getElementById("root");
+
+  root.addEventListener("click", async (e) => {
+    const el = e.target.closest("[data-act]");
+    if (!el) return;
+    const act = el.dataset.act, val = el.dataset.val;
+
+    if (act === "tab") { ui.tab = Number(val); ui.dataMsg = ""; render(); window.scrollTo(0,0); }
+    else if (act === "logtype") { ui.logType = val; render(); }
+    else if (act === "selpart") { ui.selPart = val; ui.exercise = (PART_PRESETS[val]||[])[0] || ""; render(); }
+    else if (act === "setex") { ui.exercise = val; render(); }
+    else if (act === "setcname") { ui.cName = val; render(); }
+    else if (act === "gotodate") { ui.selDate = val; render(); window.scrollTo(0,0); }
+    else if (act === "editstrength") { ui.editing = {kind:'s', id:Number(val)}; render(); }
+    else if (act === "editcardio") { ui.editing = {kind:'c', id:Number(val)}; render(); }
+    else if (act === "canceledit") { ui.editing = null; render(); }
+    else if (act === "togglechip") {
+      const cs = ui.charts[el.dataset.chart];
+      if (cs.checked.includes(val)) cs.checked = cs.checked.filter(n=>n!==val); else cs.checked.push(val);
+      cs.selected = null;
+      render();
+    }
+    else if (act === "selectseries") {
+      const cs = ui.charts[el.dataset.chart];
+      cs.selected = cs.selected === val ? null : val;
+      render();
+    }
+    else if (act === "addset") {
+      const exercise = document.getElementById("exerciseInput").value.trim();
+      const weight = document.getElementById("weightInput").value;
+      const reps = document.getElementById("repsInput").value;
+      const sets = document.getElementById("setsInput").value || "3";
+      if (!exercise || weight === "" || !reps) return;
+      const list = workouts[ui.selDate] || [];
+      list.push({ exercise, part: ui.selPart, weight:Number(weight), reps:Number(reps), sets:Number(sets), id: Date.now() });
+      workouts[ui.selDate] = list;
+      ui.exercise = exercise;
+      saveWorkouts();
+      render();
+    }
+    else if (act === "addcardio") {
+      const cName = document.getElementById("cnameInput").value.trim();
+      const cMin = document.getElementById("cMinInput").value;
+      const cDist = document.getElementById("cDistInput").value;
+      const cCal = document.getElementById("cCalInput").value;
+      if (!cName || !cMin) return;
+      const list = cardio[ui.selDate] || [];
+      list.push({ name:cName, minutes:Number(cMin), distance: cDist?Number(cDist):null, cal: cCal?Number(cCal):0, id: Date.now() });
+      cardio[ui.selDate] = list;
+      ui.cName = cName;
+      saveCardio();
+      render();
+    }
+    else if (act === "delstrength") {
+      if (!confirm("この記録を削除しますか?")) return;
+      const id = Number(val);
+      workouts[ui.selDate] = (workouts[ui.selDate]||[]).filter(s=>s.id!==id);
+      if (!workouts[ui.selDate].length) delete workouts[ui.selDate];
+      saveWorkouts(); render();
+    }
+    else if (act === "delcardio") {
+      if (!confirm("この記録を削除しますか?")) return;
+      const id = Number(val);
+      cardio[ui.selDate] = (cardio[ui.selDate]||[]).filter(c=>c.id!==id);
+      if (!cardio[ui.selDate].length) delete cardio[ui.selDate];
+      saveCardio(); render();
+    }
+    else if (act === "savestrength") {
+      const id = Number(val);
+      const exercise = document.getElementById("edit-exercise").value.trim();
+      const weight = Number(document.getElementById("edit-weight").value);
+      const reps = Number(document.getElementById("edit-reps").value);
+      const sets = Number(document.getElementById("edit-sets").value);
+      workouts[ui.selDate] = (workouts[ui.selDate]||[]).map(s => s.id===id ? Object.assign({}, s, {exercise,weight,reps,sets}) : s);
+      ui.editing = null;
+      saveWorkouts(); render();
+    }
+    else if (act === "savecardio") {
+      const id = Number(val);
+      const name = document.getElementById("edit-cname").value.trim();
+      const minutes = Number(document.getElementById("edit-cmin").value);
+      const distVal = document.getElementById("edit-cdist").value;
+      const cal = Number(document.getElementById("edit-ccal").value) || 0;
+      cardio[ui.selDate] = (cardio[ui.selDate]||[]).map(c => c.id===id ? Object.assign({}, c, {name, minutes, distance: distVal?Number(distVal):null, cal}) : c);
+      ui.editing = null;
+      saveCardio(); render();
+    }
+    else if (act === "exportfile") {
+      const data = exportJson();
+      const name = "kintore-backup-" + today() + ".json";
+      const file = new File([data], name, { type: "application/json" });
+      // iPhoneでは共有シートから「ファイルに保存」できる
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: name }); markBackup(); ui.dataMsg = '<span style="color:#1D9E75;">書き出しました</span>'; } catch(err) {}
+      } else {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(file); a.download = name;
+        document.body.appendChild(a); a.click(); a.remove();
+        markBackup(); ui.dataMsg = '<span style="color:#1D9E75;">ファイルを保存しました</span>';
+      }
+      render();
+    }
+    else if (act === "exportcopy") {
+      const data = exportJson();
+      try { await navigator.clipboard.writeText(data); markBackup(); ui.dataMsg = '<span style="color:#1D9E75;">コピーしました。メモアプリなどに貼り付けて保管してください。</span>'; render(); }
+      catch(err) { ui.dataMsg = ''; render(); const t = document.getElementById("importText"); t.value = data; t.select(); ui.dataMsg = ''; alert("自動コピーできなかったので、下の欄に表示しました。全選択してコピーしてください。"); }
+    }
+    else if (act === "importtext") {
+      const t = document.getElementById("importText").value;
+      if (t.trim()) doImport(t);
+    }
+  });
+
+  root.addEventListener("change", (e) => {
+    if (e.target.id === "dateInput") { ui.selDate = e.target.value || today(); ui.editing = null; render(); }
+    if (e.target.id === "monthInput") { ui.viewMonth = e.target.value || today().slice(0,7); render(); }
+    if (e.target.id === "importFile" && e.target.files[0]) {
+      const r = new FileReader();
+      r.onload = () => doImport(String(r.result));
+      r.readAsText(e.target.files[0]);
+    }
+  });
+
+  // 種目名を入力中にリアルタイムで前回記録を更新(全体再描画はしない)
+  root.addEventListener("input", (e) => {
+    if (e.target.id === "exerciseInput") {
+      ui.exercise = e.target.value;
+      document.getElementById("refBox").innerHTML = renderStrengthRef();
+    }
+    if (e.target.id === "cnameInput") {
+      ui.cName = e.target.value;
+      document.getElementById("refBox").innerHTML = renderCardioRef();
+    }
+  });
+}
+
+attachHandlers();
+loadAll();
+</script>
+</body>
+</html>
